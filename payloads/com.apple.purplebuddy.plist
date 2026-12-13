@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>SetupDone</key>
+    <true/>
+    <key>SetupFinishedAllSteps</key>
+    <true/>
+    <key>SetupVersion</key>
+    <integer>11</integer>
+    <key>UserChoseCountry</key>
+    <true/>
+    <key>UserChoseLanguage</key>
+    <true/>
+    <key>daemonizeNeedsToRun</key>
+    <false/>
+</dict>
+</plist>
