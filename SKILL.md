@@ -1,19 +1,21 @@
 ---
 name: iphone7-baseband-recovery
-description: 在自有或获授权的 iPhone 7（iPhone9,1/9,3）因基带 BBNotReady、基带版本为空而无法激活时，使用 palera1n 和运行时 mobileactivationd/bindfs 补丁进入主屏幕，并修复 SetupDone 配置引起的激活循环。用户提到 iPhone 7 基带损坏无法激活、BBNotReady、palera1n 激活循环、WiFi 备用机或恢复此运行时绕过时使用。
+description: 在自有或获授权的 iPhone 7（iPhone9,1/9,3）因基带 BBNotReady、基带版本为空而无法激活时，使用 palera1n、MobileGestalt AP demotion 跨重启补丁和运行时 mobileactivationd/bindfs 回退进入主屏幕，并修复 SetupDone 配置引起的激活循环。用户提到 iPhone 7 基带损坏无法激活、BBNotReady、MobileGestalt、重启后激活丢失、palera1n 激活循环、WiFi 备用机时触发。
 metadata:
-  version: "1"
+  version: "2"
 ---
 
 # iPhone 7 基带异常激活恢复
 
-用于已经进入恢复流程的 iPhone 7。目标是保留数据，在本次启动中绕过由基带异常导致的激活失败并恢复 SpringBoard。
+用于已经进入恢复流程的 iPhone 7。目标是保留数据，优先通过 MobileGestalt AP demotion 补丁跨重启保持激活，并保留运行时 `mobileactivationd` 回退和 Setup 循环修复能力。
 
 ## 边界
 
 - 只操作用户自有或明确授权的设备。
-- 当前方案是**运行时绕过**。完整重启、断电后再开机，都需要重新越狱并运行激活脚本。
-- 本 skill 没有已验证的永久激活方案。不要宣称可以重启后直接进入系统。
+- MobileGestalt AP demotion 补丁已在 iPhone9,1 / iOS 15.7.9 上通过完整重启验证，重启后为 `Activated`。
+- MobileGestalt 补丁不是永久保证。系统升级、缓存重建或刷机可能使其失效。
+- `mobileactivationd` 是运行时回退方案。完整重启、断电后再开机，需要重新越狱并运行激活脚本。
+- 越狱本身仍不跨重启保留；激活保留不代表 SSH 或 Loader 仍存在。
 - 不刷机、不抹除、不删除钥匙串、不清除设备密码。
 - 不运行 Lockra1n 的 `prepare_lockra1n.sh`，也不使用其在线票据接口。
 - Mac 弹出“更新或恢复”时选择取消。
@@ -23,12 +25,15 @@ metadata:
 
 - `scripts/diagnose.sh`：读取型号、系统、激活和基带状态。
 - `scripts/jailbreak.sh`：运行官方 palera1n rootless 流程并保存日志。
-- `scripts/run_runtime_bypass.sh`：越狱后应用运行时激活补丁、备份配置并恢复主屏幕。
+- `scripts/apply_mobilegestalt_patch.sh`：离线生成并应用跨重启 MobileGestalt 补丁，可用 `--reboot` 自动验证。
+- `scripts/restore_mobilegestalt.sh`：从指定备份恢复 MobileGestalt 并回读校验。
+- `scripts/run_runtime_bypass.sh`：应用运行时激活补丁、备份配置并恢复主屏幕。
 - `scripts/fix_activation_loop.sh`：修复激活完成后再次跳回激活页面的循环。
 - `scripts/restore_stock.sh`：卸载运行时补丁并恢复苹果原始激活服务。
 - `payloads/apply_runtime.sh`：上传到手机执行的激活脚本。
 - `payloads/restore_stock.sh`：上传到手机执行的恢复脚本。
-- `payloads/mobileactivationd`：palera1n-legacy 的补丁激活服务。
+- `payloads/patch_mobilegestalt.py`：iPhone 7 / iOS 15 的离线 AP demotion 补丁生成器。
+- `payloads/mobileactivationd`：palera1n-legacy 的运行时补丁激活服务。
 - `payloads/mount_bindfs.c` 和 `payloads/mount_bindfs.entitlements.plist`：临时 bindfs 挂载工具及权限。
 
 ## 依赖
@@ -86,7 +91,35 @@ bash scripts/jailbreak.sh
 
 若出现 `status_exploit_timeout_error`，重新执行越狱，并确保在 `Checkmate!` 后立即拔插 USB。
 
-### 3. 应用运行时激活
+### 3. 应用 MobileGestalt 跨重启补丁（推荐）
+
+越狱后执行：
+
+```bash
+bash scripts/apply_mobilegestalt_patch.sh --reboot
+```
+
+不需要自动重启时执行：
+
+```bash
+bash scripts/apply_mobilegestalt_patch.sh
+```
+
+脚本从设备读取当前缓存，在 Mac 上离线生成补丁，分别备份到 Mac 和 `/var/root/i7br/backup/`，写入后再次读取并逐字节比较。`--reboot` 会执行完整重启，并等待 `Activated` 或 `FactoryActivated`。
+
+已验证设备中，补丁只修改 `CacheData` 的 `0x730` 和 `0x738`，从 `0x01` 改为 `0x00`。脚本会限制型号为 iPhone9,1/9,3、缓存为 iOS 15，并要求补丁位置唯一；不满足条件时停止。
+
+成功后，重启不需要重新越狱即可保持激活，但越狱 SSH 和 Loader 不会保留。系统升级或缓存重建后需要重新检查。
+
+需要恢复原始缓存时：
+
+```bash
+bash scripts/restore_mobilegestalt.sh /path/to/original-com.apple.MobileGestalt.plist
+```
+
+如果 MobileGestalt 方法未生效，保留备份并使用下面的运行时回退。
+
+### 4. 应用运行时激活（回退）
 
 ```bash
 bash scripts/run_runtime_bypass.sh
@@ -103,7 +136,7 @@ bash scripts/run_runtime_bypass.sh
 
 成功标准：激活服务为 running、至少一份系统容器 `data_ark.plist` 为 `FactoryActivated`、SpringBoard 为 running，且 `/Applications/Setup.app/Setup` 不再持续运行。
 
-### 4. 激活循环
+### 5. 激活循环
 
 如果用户每次完成激活后都返回激活页面：
 
@@ -121,7 +154,7 @@ bash scripts/restore_stock.sh
 
 然后重新越狱并应用运行时激活。
 
-### 5. 恢复原始服务
+### 6. 恢复原始服务
 
 ```bash
 bash scripts/restore_stock.sh
@@ -131,10 +164,12 @@ bash scripts/restore_stock.sh
 
 ## 验证与交付
 
-- 脚本必须通过 `bash -n` 和 `sh -n` 检查。
+- 脚本必须通过 `bash -n`、`sh -n` 和 Python 编译检查。
+- MobileGestalt 补丁生成器必须通过原始缓存、幂等性和字段一致性检查。
 - 修改脚本后，在真实设备上验证 SSH、激活服务、SpringBoard 和 Setup 状态。
 - 用户确认进入主屏幕后再结束任务。
-- 提醒用户不要重启；重启后按“越狱 → 运行时激活”重新执行。
+- MobileGestalt 成功后，确认完整重启后的 `ActivationState` 为 `Activated`，并提醒系统升级可能重建缓存。
+- 使用运行时回退时，提醒用户不要重启；重启后按“越狱 → 运行时激活”重新执行。
 - 工作日志默认位于 `~/.iphone7-baseband-recovery/logs/`。
 
 ## 来源
@@ -142,4 +177,6 @@ bash scripts/restore_stock.sh
 - palera1n：https://palera.in/ 和 https://docs.palera.in/installing-palera1n/
 - mobileactivationd 补丁：https://github.com/palera1n-legacy/palera1n-legacy ，提交 `9889daaee2e368ae867fa589c83719ca699ca854`。
 - 补丁二进制 SHA-256：`8919fd4d3e10f4bbc4ac2cfd56eef75ee9b13521c38f27bc16adac9c4170a6ca`。
+- MobileGestalt 原理与 PoC：https://github.com/hanakim3945/gestalt_hax 和 https://hanakim3945.github.io/posts/gestalthax/
+- Python 补丁模式参考：https://github.com/Rust505/autoPatcher-mobilegestalt
 - bindfs 权限参考：https://github.com/NyaMisty/mount_bindfs 。

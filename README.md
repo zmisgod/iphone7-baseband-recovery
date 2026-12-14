@@ -2,17 +2,18 @@
 
 一套用于 **iPhone 7 基带异常导致无法激活**的恢复工具与 Kimi Code Skill。
 
-在设备符合 `BBNotReady`、基带版本为空、系统停留在激活界面的情况下，本项目通过 palera1n、SSH 和运行时 `mobileactivationd` 补丁帮助设备进入主屏幕，并提供激活循环修复与原始服务恢复脚本。
+在设备符合 `BBNotReady`、基带版本为空、系统停留在激活界面的情况下，本项目通过 palera1n、MobileGestalt AP demotion 跨重启补丁和运行时 `mobileactivationd` 回退帮助设备进入主屏幕，并提供激活循环修复与原始文件恢复脚本。
 
-> 本工具用于你自有或明确获授权的设备。它不会修复基带硬件，也不是永久激活或完美越狱方案。
+> 本工具用于你自有或明确获授权的设备。它不会修复基带硬件，也不是完美越狱方案。MobileGestalt 补丁已验证可跨重启，但系统更新或缓存重建可能使其失效。
 
 ## 当前状态
 
 - 已实测设备：iPhone 7（`iPhone9,1`）
 - 已实测系统：iOS `15.7.9`（`19H365`）
-- 已验证结果：`FactoryActivated`、SpringBoard 正常运行、Setup 退出
-- 激活方式：**运行时绕过**
-- 完整重启或断电后：需要重新执行越狱和运行时激活
+- 已验证结果：完整重启后为 `Activated`，基带仍为 `BBNotReady`
+- 推荐激活方式：**MobileGestalt AP demotion 跨重启补丁**
+- 回退激活方式：`mobileactivationd` / bindfs 运行时绕过
+- 越狱状态：重启后回到原生系统；激活保留不代表越狱 SSH 或 Loader 保留
 
 其他 iPhone 7 型号或系统版本尚未逐一验证，请先备份并确认环境兼容性。
 
@@ -21,6 +22,10 @@
 - 读取设备型号、系统版本、激活状态和基带状态
 - 引导执行 palera1n rootless 越狱
 - 自动建立 palera1n SSH 通道（设备端口 `44`）
+- 离线生成 MobileGestalt AP demotion 补丁，无需在线激活票据服务
+- 自动备份、写入并回读校验 MobileGestalt
+- 可选完整重启并自动检查 `Activated`
+- 从指定备份恢复 MobileGestalt
 - 自动编译并签名 bindfs 挂载工具
 - 备份激活相关配置和 Setup 配置
 - 在不改写原始系统分区的情况下应用运行时激活补丁
@@ -30,14 +35,19 @@
 
 ## 工作原理
 
-1. 使用 `checkm8` / palera1n 启动越狱环境。
-2. 通过 `iproxy 2222 44` 连接设备 SSH。
-3. 在数据分区创建 `/usr/libexec` 的副本。
-4. 仅替换副本中的 `mobileactivationd`，保留其原始 entitlements。
-5. 使用 bindfs 将副本临时挂载到 `/usr/libexec`。
-6. 写入 iOS 15 使用的 Setup 完成标记，并重启 SpringBoard。
+### MobileGestalt 跨重启补丁
 
-原始系统卷保持只读和密封。运行时挂载会在重启后消失，因此需要重新执行恢复流程。
+1. 使用 `checkm8` / palera1n 启动临时越狱环境。
+2. 通过 `iproxy 2222 44` 读取当前 MobileGestalt 缓存。
+3. 在 Mac 上离线定位唯一的 AP demotion 位并修改 `CacheData`。
+4. 写回数据分区，回读并逐字节比较。
+5. 完整重启后，`mobileactivationd` 将设备识别为 demoted 设备并跳过常规激活。
+
+已实测缓存只修改 `0x730` 和 `0x738` 两个字节，均为 `0x01 → 0x00`。其他 plist 字段保持不变。系统升级或缓存重建可能清除这些修改。
+
+### 运行时回退
+
+如果 MobileGestalt 方法不适用，可以在数据分区创建 `/usr/libexec` 副本，只替换副本中的 `mobileactivationd`，再用 bindfs 临时挂载到原路径。该回退不会改写原始系统卷，但完整重启后需要重新越狱并应用。
 
 ## 使用前准备
 
@@ -54,7 +64,7 @@
 - Xcode / iPhoneOS SDK，可通过 `xcrun --sdk iphoneos` 调用
 - `ideviceinfo`、`idevicepair`
 - `iproxy`
-- `ssh`、`scp`、`expect`
+- `ssh`、`scp`、`expect`、`python3`
 - `shasum`、`plutil`
 
 palera1n 安装说明：<https://docs.palera.in/installing-palera1n/>
@@ -123,25 +133,41 @@ bash scripts/jailbreak.sh
 
 如果 Mac 弹出“更新或恢复”，请选择**取消**。
 
-### 4. 应用运行时激活
+### 4. 应用 MobileGestalt 跨重启补丁（推荐）
 
 越狱到 `Booting Kernel...` 后执行：
+
+```bash
+bash scripts/apply_mobilegestalt_patch.sh --reboot
+```
+
+脚本会备份当前缓存、离线生成补丁、写入并回读校验，然后完整重启。成功时输出：
+
+```text
+重启验证成功：Activated
+```
+
+只应用补丁、稍后自行重启：
+
+```bash
+bash scripts/apply_mobilegestalt_patch.sh
+```
+
+恢复原始 MobileGestalt：
+
+```bash
+bash scripts/restore_mobilegestalt.sh /path/to/original-com.apple.MobileGestalt.plist
+```
+
+### 5. 使用运行时激活回退
+
+如果 MobileGestalt 方法未生效，可以执行：
 
 ```bash
 bash scripts/run_runtime_bypass.sh
 ```
 
-脚本会自动上传组件、备份配置、应用补丁并检查执行结果。
-
-成功日志包含：
-
-```text
-FactoryActivated
-SpringBoard ... state = running
-Runtime bypass active.
-```
-
-同时，`/Applications/Setup.app/Setup` 不应持续运行。
+成功日志包含 `FactoryActivated`、SpringBoard `state = running` 和 `Runtime bypass active.`，且 Setup 不再持续运行。该回退在完整重启后需要重新执行。
 
 ## 激活循环修复
 
@@ -176,17 +202,17 @@ bash scripts/restore_stock.sh
 
 它不会刷机、抹除设备或清除个人数据。
 
-## 重启后的恢复
+## 重启与越狱状态
 
-当前没有已验证的永久激活方案。完整重启或断电后，按顺序重新执行：
+MobileGestalt 补丁已在真机上通过完整重启验证，重启后 `ActivationState` 为 `Activated`。无需为了使用主屏幕而重新越狱。
+
+palera1n 越狱本身不跨重启保留。重启后 Loader、SSH 和运行时补丁消失是预期现象。只有需要重新修改系统文件或使用越狱功能时，才重新执行：
 
 ```bash
 bash scripts/jailbreak.sh
-# 等待 Booting Kernel... 后
-bash scripts/run_runtime_bypass.sh
 ```
 
-不要仅修改 `data_ark.plist` 后认定已经永久激活；实测原始激活服务会在完整重启后重新计算状态。
+如果使用运行时回退，重启后还需执行 `bash scripts/run_runtime_bypass.sh`。系统更新、刷机或 MobileGestalt 缓存重建后，应重新检查激活状态。
 
 ## 常见问题
 
@@ -196,6 +222,8 @@ bash scripts/run_runtime_bypass.sh
 | 多次 `Whoops, device did not enter DFU mode` | 双键倒计时出现后立即按键，切换单键倒计时时只松电源键；不要重复按回车 |
 | `status_exploit_timeout_error` | 重新执行越狱，在 `Checkmate!` 后立即拔插 USB |
 | SSH 连接被拒绝或重置 | 确认转发目标是设备端口 `44`，不是传统 OpenSSH 的 `22` |
+| 重启后 Loader 或越狱 SSH 消失 | 这是预期现象；若主屏幕仍可用，说明 MobileGestalt 激活补丁独立保留 |
+| MobileGestalt 重启后仍未激活 | 保留日志与备份，重新越狱后恢复缓存或使用运行时回退 |
 | 激活完成后反复返回激活页面 | 执行 `bash scripts/fix_activation_loop.sh` |
 | 屏蔽 Setup.app 后 SpringBoard 崩溃 | 立即执行 `bash scripts/restore_stock.sh`，不要继续屏蔽整个应用 |
 | Mac 组件被第三方准备脚本替换 | 停止运行该脚本，使用原包管理器恢复对应组件 |
@@ -206,8 +234,9 @@ Mac 端默认目录：
 
 ```text
 ~/.iphone7-baseband-recovery/
-├── build/   # 编译的 bindfs 工具
-└── logs/    # 越狱、SSH 和运行时激活日志
+├── backups/ # 原始 MobileGestalt 缓存
+├── build/   # 编译工具与补丁输出
+└── logs/    # 越狱、SSH 和激活日志
 ```
 
 手机端默认目录：
@@ -228,11 +257,14 @@ Mac 端默认目录：
 ├── scripts/
 │   ├── diagnose.sh
 │   ├── jailbreak.sh
+│   ├── apply_mobilegestalt_patch.sh
+│   ├── restore_mobilegestalt.sh
 │   ├── run_runtime_bypass.sh
 │   ├── fix_activation_loop.sh
 │   ├── restore_stock.sh
 │   └── device_ssh.sh
 └── payloads/
+    ├── patch_mobilegestalt.py
     ├── mobileactivationd
     ├── mount_bindfs.c
     ├── mount_bindfs.entitlements.plist
@@ -272,6 +304,8 @@ Mac 端默认目录：
 - palera1n 文档：<https://docs.palera.in/installing-palera1n/>
 - mobileactivationd 补丁：[palera1n-legacy](https://github.com/palera1n-legacy/palera1n-legacy)，提交 `9889daaee2e368ae867fa589c83719ca699ca854`
 - 补丁 SHA-256：`8919fd4d3e10f4bbc4ac2cfd56eef75ee9b13521c38f27bc16adac9c4170a6ca`
+- MobileGestalt 原理与 PoC：[hanakim3945/gestalt_hax](https://github.com/hanakim3945/gestalt_hax)、[GestaltHax 文章](https://hanakim3945.github.io/posts/gestalthax/)
+- Python 补丁模式参考：[Rust505/autoPatcher-mobilegestalt](https://github.com/Rust505/autoPatcher-mobilegestalt)
 - bindfs 权限参考：[NyaMisty/mount_bindfs](https://github.com/NyaMisty/mount_bindfs)
 
 第三方组件的权利与许可证归各自作者所有。

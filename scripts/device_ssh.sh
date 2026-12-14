@@ -45,6 +45,20 @@ device_scp_to() {
     '
 }
 
+device_scp_from() {
+    local source_path="$1"
+    local destination_path="$2"
+    I7BR_SOURCE="$source_path" I7BR_DESTINATION="$destination_path" I7BR_PASSWORD="$I7BR_SSH_PASSWORD" I7BR_PORT="$I7BR_LOCAL_PORT" expect -c '
+        set timeout 45
+        spawn scp -O -6 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o PreferredAuthentications=password -o PubkeyAuthentication=no -o NumberOfPasswordPrompts=1 -P $env(I7BR_PORT) root@\[::1\]:$env(I7BR_SOURCE) $env(I7BR_DESTINATION)
+        expect "password:"
+        send "$env(I7BR_PASSWORD)\r"
+        expect eof
+        catch wait result
+        exit [lindex $result 3]
+    '
+}
+
 start_device_tunnel() {
     require_local_tools
     if ! lsof -nP -iTCP:"$I7BR_LOCAL_PORT" -sTCP:LISTEN >/dev/null 2>&1; then
